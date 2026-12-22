@@ -11,6 +11,7 @@ Implements the Ju–Schaefer–Warren (SIGGRAPH 2005) algorithm with vectorized 
 ## Installation & Usage / 導入と使い方
 
 1. Download [**`CageMVC-all-platforms.zip`**](https://github.com/shizuo-kaji/CageMVC/releases/latest/download/CageMVC-all-platforms.zip) from [GitHub Releases](https://github.com/shizuo-kaji/CageMVC/releases/latest) (or **Code → Download ZIP**), extract it, and drag and drop `install.mel` into the Maya viewport.
+   - On Windows, extract to an ASCII-only folder path (spaces are supported, e.g. `C:/MayaPlugins/...`; Maya's module and Python plugin loaders on Windows do not load from paths containing non-ASCII characters).
    - Works on Windows, macOS, and Linux (Maya 2014–2027); registers Maya versions in one `.mod` file and clears macOS Gatekeeper quarantine.
 2. Select a closed cage mesh first, Shift-select the target mesh last, and click **Create cageDeformerMVC**.
    - Sample scene (`examples/cageMVC_sample.ma`) can be opened from the **Samples** menu in the UI.
@@ -19,6 +20,7 @@ Implements the Ju–Schaefer–Warren (SIGGRAPH 2005) algorithm with vectorized 
 
 ### 日本語
 1. [GitHub Releases](https://github.com/shizuo-kaji/CageMVC/releases/latest) の [**`CageMVC-all-platforms.zip`**](https://github.com/shizuo-kaji/CageMVC/releases/latest/download/CageMVC-all-platforms.zip)（または **Code → Download ZIP**）を展開し、`install.mel` を Maya のビューポートにドラッグ＆ドロップするとモジュールが登録されます（Windows / macOS / Linux 共通）。
+   - Windows では非 ASCII 文字（日本語フォルダ名など）を含まないパスへ展開してください（スペースは可。例: `C:/MayaPlugins/...`）。
 2. ケージメッシュ → 対象メッシュの順に選択し、「cageDeformerMVC を作成」をクリックします。
    - サンプルシーン（`examples/cageMVC_sample.ma`）は UI の **サンプル** メニューから開けます。
 - **注意（レストポーズ）**: ケージのバインド姿勢はシーンの初回評価時にメモリ上で計算されます。シーンの保存やバッチレンダリングの開始フレームはケージのレストポーズに合わせてください（レストケージ変更時は **再バインド** を実行）。
