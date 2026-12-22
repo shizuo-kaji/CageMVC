@@ -1,0 +1,63 @@
+name: Package & Release CageMVC
+
+on:
+  push:
+    branches: [master, main]
+    tags: ["v*"]
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional existing Git tag to publish the ZIP to (e.g. v0.3.0)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  MODULE_NAME: CageMVC
+
+jobs:
+  check-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Syntax check Python plugin and UI
+        env:
+          PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pyc
+        run: |
+          python -m py_compile plug-ins/cageDeformerMVC.py scripts/ui_cageMVC.py
+
+      - name: Package release ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v zip >/dev/null || (sudo apt-get update && sudo apt-get install -y zip)
+          find plug-ins scripts -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
+          stage="pkg/${MODULE_NAME}"
+          mkdir -p "$stage"
+          cp -R install.mel plug-ins scripts icons examples docs README.md LICENSE CITATION.cff "$stage/" 2>/dev/null || true
+          (cd pkg && zip -r "../${MODULE_NAME}-all-platforms.zip" "${MODULE_NAME}")
+          ls -lh "${MODULE_NAME}-all-platforms.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.MODULE_NAME }}-all-platforms
+          path: ${{ env.MODULE_NAME }}-all-platforms.zip
+
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          files: ${{ env.MODULE_NAME }}-all-platforms.zip
+          generate_release_notes: true
