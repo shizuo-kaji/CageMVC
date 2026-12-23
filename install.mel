@@ -49,22 +49,24 @@ global proc kajiCageMVC_install() {
     }
 
     int $fh = `fopen $modPath "w"`;
-    if ($fh != 0) {
-        for ($v in $allVers) {
-            fprint $fh ("+ MAYAVERSION:" + $v + " CageMVC 1.0 " + $path + "\n");
-            fprint $fh ("MAYA_PLUG_IN_PATH +:= plug-ins/" + $v + "\n");
-            fprint $fh ("MAYA_PLUG_IN_PATH +:= plug-ins\n");
-            fprint $fh ("MAYA_SCRIPT_PATH +:= scripts\n");
-            fprint $fh ("PYTHONPATH +:= scripts\n");
-            fprint $fh ("XBMLANGPATH +:= icons\n\n");
-        }
-        fprint $fh ("+ CageMVC 1.0 " + $path + "\n");
+    if ($fh == 0) {
+        warning("Failed to write module file: " + $modPath + "\n");
+        return;
+    }
+    for ($v in $allVers) {
+        fprint $fh ("+ MAYAVERSION:" + $v + " CageMVC 1.0 " + $path + "\n");
+        fprint $fh ("MAYA_PLUG_IN_PATH +:= plug-ins/" + $v + "\n");
         fprint $fh ("MAYA_PLUG_IN_PATH +:= plug-ins\n");
         fprint $fh ("MAYA_SCRIPT_PATH +:= scripts\n");
         fprint $fh ("PYTHONPATH +:= scripts\n");
-        fprint $fh ("XBMLANGPATH +:= icons\n");
-        fclose $fh;
+        fprint $fh ("XBMLANGPATH +:= icons\n\n");
     }
+    fprint $fh ("+ CageMVC 1.0 " + $path + "\n");
+    fprint $fh ("MAYA_PLUG_IN_PATH +:= plug-ins\n");
+    fprint $fh ("MAYA_SCRIPT_PATH +:= scripts\n");
+    fprint $fh ("PYTHONPATH +:= scripts\n");
+    fprint $fh ("XBMLANGPATH +:= icons\n");
+    fclose $fh;
 
     // Activate immediately, evict old version paths/modules, hot-unload old plugins, clear macOS quarantine
     string $pyPath = `substituteAllString $path "'" "\\'"`;

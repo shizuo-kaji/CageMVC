@@ -80,13 +80,9 @@ def _compute_mvc_numpy(pts, cage_pts, tris, eps=1e-8, face_eps=1e-7, chunk_size=
         d1 = d_safe[:, i1]
         d2 = d_safe[:, i2]
 
-        l0 = np.linalg.norm(u1 - u2, axis=2)
-        l1 = np.linalg.norm(u2 - u0, axis=2)
-        l2 = np.linalg.norm(u0 - u1, axis=2)
-
-        t0 = 2.0 * np.arcsin(np.clip(0.5 * l0, 0.0, 1.0))
-        t1 = 2.0 * np.arcsin(np.clip(0.5 * l1, 0.0, 1.0))
-        t2 = 2.0 * np.arcsin(np.clip(0.5 * l2, 0.0, 1.0))
+        t0 = 2.0 * np.arctan2(np.linalg.norm(u1 - u2, axis=2), np.linalg.norm(u1 + u2, axis=2))
+        t1 = 2.0 * np.arctan2(np.linalg.norm(u2 - u0, axis=2), np.linalg.norm(u2 + u0, axis=2))
+        t2 = 2.0 * np.arctan2(np.linalg.norm(u0 - u1, axis=2), np.linalg.norm(u0 + u1, axis=2))
         h = 0.5 * (t0 + t1 + t2)
 
         on_face = (math.pi - h) < face_eps  # (C, F)
@@ -206,12 +202,18 @@ def _compute_mvc_pure_python(pts, cage_pts, tris, eps=1e-8, face_eps=1e-7):
         on_face = False
         for i0, i1, i2 in tris:
             u0, u1, u2 = u[i0], u[i1], u[i2]
-            l0 = math.sqrt((u1[0] - u2[0]) ** 2 + (u1[1] - u2[1]) ** 2 + (u1[2] - u2[2]) ** 2)
-            l1 = math.sqrt((u2[0] - u0[0]) ** 2 + (u2[1] - u0[1]) ** 2 + (u2[2] - u0[2]) ** 2)
-            l2 = math.sqrt((u0[0] - u1[0]) ** 2 + (u0[1] - u1[1]) ** 2 + (u0[2] - u1[2]) ** 2)
-            t0 = 2.0 * math.asin(max(0.0, min(1.0, 0.5 * l0)))
-            t1 = 2.0 * math.asin(max(0.0, min(1.0, 0.5 * l1)))
-            t2 = 2.0 * math.asin(max(0.0, min(1.0, 0.5 * l2)))
+            t0 = 2.0 * math.atan2(
+                math.sqrt((u1[0] - u2[0]) ** 2 + (u1[1] - u2[1]) ** 2 + (u1[2] - u2[2]) ** 2),
+                math.sqrt((u1[0] + u2[0]) ** 2 + (u1[1] + u2[1]) ** 2 + (u1[2] + u2[2]) ** 2),
+            )
+            t1 = 2.0 * math.atan2(
+                math.sqrt((u2[0] - u0[0]) ** 2 + (u2[1] - u0[1]) ** 2 + (u2[2] - u0[2]) ** 2),
+                math.sqrt((u2[0] + u0[0]) ** 2 + (u2[1] + u0[1]) ** 2 + (u2[2] + u0[2]) ** 2),
+            )
+            t2 = 2.0 * math.atan2(
+                math.sqrt((u0[0] - u1[0]) ** 2 + (u0[1] - u1[1]) ** 2 + (u0[2] - u1[2]) ** 2),
+                math.sqrt((u0[0] + u1[0]) ** 2 + (u0[1] + u1[1]) ** 2 + (u0[2] + u1[2]) ** 2),
+            )
             h = 0.5 * (t0 + t1 + t2)
 
             st0, st1, st2 = math.sin(t0), math.sin(t1), math.sin(t2)
@@ -283,6 +285,8 @@ class CageDeformerNode(OpenMayaMPx.MPxDeformerNode):
     aWorldMode = OpenMaya.MObject()
     aReconstructCage = OpenMaya.MObject()
     aRebindCage = OpenMaya.MObject()
+    aRestCagePoints = OpenMaya.MObject()
+    aRestGeomMatrix = OpenMaya.MObject()
 
     def __init__(self):
         OpenMayaMPx.MPxDeformerNode.__init__(self)
@@ -337,8 +341,37 @@ class CageDeformerNode(OpenMayaMPx.MPxDeformerNode):
                 "prev_world_mode": None,
                 "applied_gen": 0,
                 "last_rebind": rebind_val,
+                "bind_sig": None,
             },
         )
+        cage_pts = [(q_mpts[i].x, q_mpts[i].y, q_mpts[i].z) for i in range(num_cage)]
+
+        # Optional persisted restCagePoints / restGeomMatrix (enables undoable Rebind & posed-scene reopen)
+        has_persisted_rest = False
+        bind_cage_pts = cage_pts
+        bind_l2w = localToWorldMatrix
+        rest_sig = None
+        try:
+            o_rest = data.inputValue(CageDeformerNode.aRestCagePoints).data()
+            if not o_rest.isNull():
+                fn_rest = OpenMaya.MFnPointArrayData(o_rest)
+                if fn_rest.length() == num_cage:
+                    r_arr = fn_rest.array()
+                    bind_cage_pts = [(r_arr[i].x, r_arr[i].y, r_arr[i].z) for i in range(num_cage)]
+                    has_persisted_rest = True
+                    rmat_sig = None
+                    if world_mode:
+                        try:
+                            h_rmat = data.inputArrayValue(CageDeformerNode.aRestGeomMatrix)
+                            h_rmat.jumpToElement(mIndex)
+                            bind_l2w = h_rmat.inputValue().asMatrix()
+                        except Exception:
+                            bind_l2w = OpenMaya.MMatrix()
+                        rmat_sig = tuple(bind_l2w(r, c) for r in range(4) for c in range(4))
+                    rest_sig = (tuple(bind_cage_pts), rmat_sig)
+        except Exception:
+            has_persisted_rest = False
+
         rebind_req = rebind_val != cache["last_rebind"]
         need_rebuild = (
             cache["w"] is None
@@ -348,27 +381,27 @@ class CageDeformerNode(OpenMayaMPx.MPxDeformerNode):
             or cache["init_num_tris"] != num_tris
             or cache["init_num_pts"] != num_pts
             or cache["prev_world_mode"] != world_mode
+            or cache["bind_sig"] != rest_sig
         )
-
-        cage_pts = [(q_mpts[i].x, q_mpts[i].y, q_mpts[i].z) for i in range(num_cage)]
 
         if need_rebuild:
             if world_mode:
                 world_pts = []
                 for i in range(num_pts):
-                    wp = mpts[i] * localToWorldMatrix
+                    wp = mpts[i] * bind_l2w
                     world_pts.append((wp.x, wp.y, wp.z))
                 pts_for_mvc = world_pts
             else:
                 pts_for_mvc = [(mpts[i].x, mpts[i].y, mpts[i].z) for i in range(num_pts)]
 
-            cache["w"] = compute_mvc_weights(pts_for_mvc, cage_pts, tris)
+            cache["w"] = compute_mvc_weights(pts_for_mvc, bind_cage_pts, tris)
             cache["init_num_cage_pts"] = num_cage
             cache["init_num_tris"] = num_tris
             cache["init_num_pts"] = num_pts
             cache["prev_world_mode"] = world_mode
             cache["applied_gen"] = self._reconstruct_gen
             cache["last_rebind"] = rebind_val
+            cache["bind_sig"] = rest_sig
 
         # Read painted per-vertex weights * envelope
         v_weights = [env] * num_pts
@@ -378,34 +411,28 @@ class CageDeformerNode(OpenMayaMPx.MPxDeformerNode):
             i += 1
             itGeo.next()
 
-        # Runtime deformation
+        # Runtime deformation (transform the few cage vertices to local space once when world_mode is on)
+        if world_mode:
+            w2l = localToWorldMatrix.inverse()
+            local_cage = []
+            for qx, qy, qz in cage_pts:
+                lq = OpenMaya.MPoint(qx, qy, qz) * w2l
+                local_cage.append((lq.x, lq.y, lq.z))
+        else:
+            local_cage = cage_pts
+
         w_cur = cache["w"]
         if _HAS_NUMPY and isinstance(w_cur, np.ndarray):
-            Q = np.asarray(cage_pts, dtype=np.float64)
+            Q = np.asarray(local_cage, dtype=np.float64)
             valid_mask = ~np.isnan(w_cur[:, 0]) if w_cur.shape[1] > 0 else np.zeros(num_pts, dtype=bool)
             w_safe = np.where(np.isnan(w_cur), 0.0, w_cur)
-            deformed = w_safe.dot(Q)  # (N, 3)
-            if world_mode:
-                w2l = localToWorldMatrix.inverse()
-                for i in range(num_pts):
-                    if not valid_mask[i]:
-                        continue
-                    dp = OpenMaya.MPoint(float(deformed[i, 0]), float(deformed[i, 1]), float(deformed[i, 2]))
-                    dp *= w2l
-                    wv = v_weights[i]
-                    mpts[i].x = mpts[i].x + (dp.x - mpts[i].x) * wv
-                    mpts[i].y = mpts[i].y + (dp.y - mpts[i].y) * wv
-                    mpts[i].z = mpts[i].z + (dp.z - mpts[i].z) * wv
-            else:
-                for i in range(num_pts):
-                    if not valid_mask[i]:
-                        continue
-                    wv = v_weights[i]
-                    mpts[i].x = mpts[i].x + (float(deformed[i, 0]) - mpts[i].x) * wv
-                    mpts[i].y = mpts[i].y + (float(deformed[i, 1]) - mpts[i].y) * wv
-                    mpts[i].z = mpts[i].z + (float(deformed[i, 2]) - mpts[i].z) * wv
+            deformed = w_safe.dot(Q)  # (N, 3) in target local space
+            P = np.array([(mpts[i].x, mpts[i].y, mpts[i].z) for i in range(num_pts)], dtype=np.float64)
+            env_w = np.asarray(v_weights, dtype=np.float64)[:, None] * valid_mask[:, None]
+            out = P + (deformed - P) * env_w
+            for i, (ox, oy, oz) in enumerate(out.tolist()):
+                mpts.set(i, ox, oy, oz)
         else:
-            w2l = localToWorldMatrix.inverse() if world_mode else None
             for i in range(num_pts):
                 wi = w_cur[i]
                 if wi is None:
@@ -416,13 +443,10 @@ class CageDeformerNode(OpenMayaMPx.MPxDeformerNode):
                 for j in range(num_cage):
                     wj = wi[j]
                     if wj != 0.0:
-                        qj = cage_pts[j]
+                        qj = local_cage[j]
                         dx += wj * qj[0]
                         dy += wj * qj[1]
                         dz += wj * qj[2]
-                if world_mode:
-                    dp = OpenMaya.MPoint(dx, dy, dz) * w2l
-                    dx, dy, dz = dp.x, dp.y, dp.z
                 wv = v_weights[i]
                 mpts[i].x = mpts[i].x + (dx - mpts[i].x) * wv
                 mpts[i].y = mpts[i].y + (dy - mpts[i].y) * wv
@@ -480,7 +504,22 @@ def initialize():
     CageDeformerNode.addAttribute(CageDeformerNode.aBlendMode)
     CageDeformerNode.attributeAffects(CageDeformerNode.aBlendMode, outputGeom)
 
-    OpenMaya.MGlobal.executeCommand("makePaintable -attrType multiFloat -sm deformer cageDeformerMVC weights;")
+    CageDeformerNode.aRestCagePoints = tAttr.create("restCagePoints", "rcp", OpenMaya.MFnData.kPointArray)
+    tAttr.setStorable(True)
+    tAttr.setHidden(True)
+    CageDeformerNode.addAttribute(CageDeformerNode.aRestCagePoints)
+    CageDeformerNode.attributeAffects(CageDeformerNode.aRestCagePoints, outputGeom)
+    CageDeformerNode.attributeAffects(CageDeformerNode.aRestCagePoints, CageDeformerNode.aReconstructCage)
+
+    mAttr = OpenMaya.MFnMatrixAttribute()
+    CageDeformerNode.aRestGeomMatrix = mAttr.create("restGeomMatrix", "rgm")
+    mAttr.setArray(True)
+    mAttr.setStorable(True)
+    mAttr.setHidden(True)
+    mAttr.setUsesArrayDataBuilder(True)
+    CageDeformerNode.addAttribute(CageDeformerNode.aRestGeomMatrix)
+    CageDeformerNode.attributeAffects(CageDeformerNode.aRestGeomMatrix, outputGeom)
+    CageDeformerNode.attributeAffects(CageDeformerNode.aRestGeomMatrix, CageDeformerNode.aReconstructCage)
 
 
 def initializePlugin(obj):
@@ -495,6 +534,7 @@ def initializePlugin(obj):
         )
     except Exception:
         raise RuntimeError("Failed to register cageDeformerMVC node")
+    OpenMaya.MGlobal.executeCommand("makePaintable -attrType multiFloat -sm deformer cageDeformerMVC weights;")
 
 
 def uninitializePlugin(obj):
